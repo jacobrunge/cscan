@@ -64,12 +64,11 @@ fn walk(node: Node, source: &str, path: &str, findings: &mut Vec<Finding>) {
         }
     }
 
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            walk(child, source, path, findings);
-        }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        walk(child, source, path, findings);
     }
-
+}
 
 pub fn analyze(source: &str, path: &str) -> Result<Vec<Finding>> {
     let mut parser = Parser::new();
@@ -229,5 +228,23 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].function, "sscanf");
         assert_eq!(findings[0].cwe, 120);
+    }
+
+    #[test]
+    fn records_enclosing_function() {
+        let source = "void bad(char *b) { gets(b); }";
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].enclosing_function, Some("bad".to_string()));
+    }
+
+    #[test]
+    fn records_enclosing_function_with_pointer_return() {
+        let source = "char *get_name(char *b) { return gets(b); }";
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].enclosing_function, Some("get_name".to_string()));
     }
 }
