@@ -12,49 +12,64 @@ pub struct Finding {
     pub function: String,
     pub message: String,
     pub severity: Severity,
+    pub enclosing_function: Option<String>,
+}
+
+fn enclosing_function(node: Node, source: &str) -> Option<String> {
+    let mut current = node.parent();
+    while let Some(n) = current {
+        if n.kind() == "function_definition" {
+            let mut declarator = n.child_by_field_name("declarator")?;
+            while declarator.kind() != "identifier" {
+                declarator = declarator.child_by_field_name("declarator")?;
+            }
+            return Some(declarator.utf8_text(source.as_bytes()).ok()?.to_string());
+        }
+        current = n.parent();
+    }
+    None
 }
 
 fn walk(node: Node, source: &str, path: &str, findings: &mut Vec<Finding>) {
     if node.kind() == "call_expression" {
         let function = node.child_by_field_name("function").unwrap();
         let name = function.utf8_text(source.as_bytes()).unwrap();
+
+        let mut matches = Vec::new();
         if let Some((severity, cwe)) = classify(name) {
-            findings.push(Finding {
-                path: path.to_string(),
-                line: node.start_position().row + 1,
-                function: name.to_string(),
-                message: format!("call to {}", name),
-                severity,
-                cwe,
-            });
+            matches.push((severity, cwe, format!("call to {}", name)));
         }
         if has_non_literal_format(node, name) {
-            findings.push(Finding {
-                path: path.to_string(),
-                line: node.start_position().row + 1,
-                function: name.to_string(),
-                message: format!("non-literal format string in call to {}", name),
-                severity: Severity::High,
-                cwe: 134,
-            });
+            let message = format!("non-literal format string in call to {}", name);
+            matches.push((Severity::High, 134, message));
         }
         if has_unbounded_scanf(node, name, source) {
+            matches.push((
+                Severity::High,
+                120,
+                format!("unbounded %s in call to {}", name),
+            ));
+        }
+
+        for (severity, cwe, message) in matches {
             findings.push(Finding {
                 path: path.to_string(),
                 line: node.start_position().row + 1,
+                cwe,
                 function: name.to_string(),
-                message: format!("unbounded %s in call to {}", name),
-                severity: Severity::High,
-                cwe: 120,
+                message,
+                severity,
+                enclosing_function: enclosing_function(node, source),
             });
         }
     }
 
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        walk(child, source, path, findings);
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            walk(child, source, path, findings);
+        }
     }
-}
+
 
 pub fn analyze(source: &str, path: &str) -> Result<Vec<Finding>> {
     let mut parser = Parser::new();
