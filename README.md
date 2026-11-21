@@ -40,6 +40,27 @@ A single call can produce more than one finding. `sprintf(buf, input)` is report
    - *Format strings:* for each function in the `printf` family, cscan knows which argument holds the format string (index 0 for `printf`, 1 for `fprintf`, 2 for `snprintf`). If that argument is not a string literal, the call is flagged. Comments between arguments are skipped so they cannot shift the position.
 5. **Report.** Findings are printed as text or JSON, and the process exits with code `1` if any were found.
 
+## Evaluation
+
+cscan was measured against the [NIST Juliet C/C++ 1.3](https://samate.nist.gov/SARD/test-suites/112) test suite. Each Juliet test case contains a vulnerable `bad` function and fixed `good` functions, so a finding inside `bad` is a true positive and a finding inside `good` is a false positive.
+
+| CWE | Test cases | Detected | False alarms |
+|-----|-----------:|---------:|-------------:|
+| CWE-242 (dangerous function) | 18 | 18 (100%) | 0 (0%) |
+| CWE-134 (format string) | 2,280 | 380 (16.7%) | 380 (16.7%) |
+
+**Why CWE-134 detection is low.** Juliet splits CWE-134 into 12 variants by sink function. cscan detects every `printf` and `fprintf` case, but does not yet cover the `vprintf`/`vfprintf`/`vsnprintf` family or the wide-character functions (`wprintf`, `fwprintf`). The `snprintf` cases call it through a `SNPRINTF` macro, which cscan cannot see without a preprocessor.
+
+**Why CWE-134 has false alarms.** In Juliet's `goodG2B` cases, `printf(data)` is called with `data` set to a constant string. cscan flags the call because it does not track where `data` came from. Fixing this requires data-flow analysis.
+
+To reproduce:
+
+```
+cargo build --release
+./target/release/cscan <juliet>/CWE134_Uncontrolled_Format_String --format json > results/cwe134.json
+python scripts/evaluate_juliet.py <juliet>/CWE134_Uncontrolled_Format_String results/cwe134.json 134
+```
+
 ### Why a parser instead of grep?
 
 A text search for `strcpy` also matches comments, string literals, and identifiers like `my_strcpy_wrapper`, so it produces false positives. Working on the syntax tree means cscan only reports real function calls. It also makes rules that depend on structure possible, such as checking whether a particular argument is a literal. That is something a regular expression cannot do reliably.
