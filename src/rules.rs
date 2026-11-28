@@ -17,9 +17,10 @@ pub fn classify(name: &str) -> Option<(Severity, u32)> {
 
 fn format_arg_index(name: &str) -> Option<u32> {
     match name {
-        "printf" => Some(0),
-        "fprintf" | "sprintf" | "syslog" => Some(1),
-        "snprintf" => Some(2),
+        "printf" | "vprintf" | "wprintf" | "vwprintf" => Some(0),
+        "fprintf" | "vfprintf" | "fwprintf" | "vfwprintf" => Some(1),
+        "sprintf" | "vsprintf" | "syslog" => Some(1),
+        "snprintf" | "vsnprintf" | "swprintf" | "vswprintf" | "_vsnwprintf" => Some(2),
         _ => None,
     }
 }

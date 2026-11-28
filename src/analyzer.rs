@@ -247,4 +247,32 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].enclosing_function, Some("get_name".to_string()));
     }
+
+    #[test]
+    fn flags_vprintf_variable_format() {
+        let source = "void f(char *fmt, va_list args) { vprintf(fmt, args); }";
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].function, "vprintf");
+        assert_eq!(findings[0].cwe, 134);
+    }
+
+    #[test]
+    fn flags_vfprintf_variable_format() {
+        let source = "void f(char *fmt, va_list args) { vfprintf(stderr, fmt, args); }";
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].function, "vfprintf");
+        assert_eq!(findings[0].cwe, 134);
+    }
+
+    #[test]
+    fn allows_wide_literal_format() {
+        let source = r#"void f(wchar_t *name) { wprintf(L"%s", name); }"#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert!(findings.is_empty());
+    }
 }
