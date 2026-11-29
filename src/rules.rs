@@ -34,13 +34,16 @@ fn scanf_format_index(name: &str) -> Option<u32> {
     }
 }
 
-pub fn has_non_literal_format(call: Node, name: &str) -> bool {
+pub fn has_non_literal_format(call: Node, name: &str, source: &str) -> bool {
     let Some(index) = format_arg_index(name) else {
         return false;
     };
     let Some(format) = nth_argument(call, index) else {
         return false;
     };
+    if format.kind() == "identifier" && holds_only_literals(format, source) {
+        return false;
+    }
     !matches!(format.kind(), "string_literal" | "concatenated_string")
 }
 

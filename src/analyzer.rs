@@ -39,7 +39,7 @@ fn walk(node: Node, source: &str, path: &str, findings: &mut Vec<Finding>) {
         if let Some((severity, cwe)) = classify(name) {
             matches.push((severity, cwe, format!("call to {}", name)));
         }
-        if has_non_literal_format(node, name) {
+        if has_non_literal_format(node, name, source) {
             let message = format!("non-literal format string in call to {}", name);
             matches.push((Severity::High, 134, message));
         }
