@@ -1,5 +1,6 @@
 use serde::Serialize;
 use tree_sitter::Node;
+use crate::dataflow::holds_only_literals;
 
 #[derive(Debug, PartialEq, Serialize)]
 pub enum Severity {
@@ -15,7 +16,7 @@ pub fn classify(name: &str) -> Option<(Severity, u32)> {
     }
 }
 
-fn format_arg_index(name: &str) -> Option<u32> {
+pub fn format_arg_index(name: &str) -> Option<u32> {
     match name {
         "printf" | "vprintf" | "wprintf" | "vwprintf" => Some(0),
         "fprintf" | "vfprintf" | "fwprintf" | "vfwprintf" => Some(1),

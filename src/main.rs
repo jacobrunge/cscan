@@ -7,6 +7,7 @@ use walkdir::WalkDir;
 mod analyzer;
 mod output;
 mod rules;
+mod dataflow;
 
 use analyzer::analyze;
 use output::to_sarif;

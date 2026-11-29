@@ -10,6 +10,78 @@ enum Mention {
     Unsafe,
 }
 
+
+fn classify_mention(id: Node, source: &str, tracked: &HashSet<&str>) -> Mention {
+    // Climb through `*data` and `dataBuffer[100]` to reach the declaration.
+    let mut child = id;
+    let mut parent = id.parent();
+    while let Some(p) = parent {
+        if !matches!(p.kind(), "pointer_declarator" | "array_declarator") {
+            break;
+        }
+        child = p;
+        parent = p.parent();
+    }
+    let Some(parent) = parent else {
+        return Mention::Unsafe;
+    };
+
+    match parent.kind() {
+        // char *data;
+        "declaration" => Mention::Declaration,
+        // char dataBuffer[100] = "";
+        "init_declarator" => {
+            let value = parent.child_by_field_name("value");
+            if parent.child_by_field_name("declarator") == Some(child)
+                && value.is_some_and(is_literal)
+            {
+                Mention::Declaration
+            } else {
+                Mention::Unsafe
+            }
+        }
+        // data = "hello";  data = dataBuffer;
+        "assignment_expression" => {
+            let left = parent.child_by_field_name("left");
+            let right = parent.child_by_field_name("right");
+            match (left, right) {
+                (Some(l), Some(r)) if l == id && (is_literal(r) || r.kind() == "identifier") => {
+                    Mention::Safe
+                }
+                (Some(l), Some(r)) if r == id && tracked.contains(text(l, source)) => Mention::Safe,
+                _ => Mention::Unsafe,
+            }
+        }
+        // strcpy(data, "hello");  printf(data);
+        "argument_list" => {
+            let Some(call) = parent.parent() else {
+                return Mention::Unsafe;
+            };
+            let name = call
+                .child_by_field_name("function")
+                .map_or("", |f| text(f, source));
+            let mut cursor = parent.walk();
+            let args: Vec<Node> = parent
+                .named_children(&mut cursor)
+                .filter(|n| n.kind() != "comment")
+                .collect();
+
+            let is_format = format_arg_index(name).is_some_and(|i| args.get(i as usize) == Some(&id));
+            let copies_literal = matches!(name, "strcpy" | "strcat" | "wcscpy" | "wcscat")
+                && args.len() == 2
+                && args[0] == id
+                && is_literal(args[1]);
+
+            if is_format || copies_literal {
+                Mention::Safe
+            } else {
+                Mention::Unsafe
+            }
+        }
+        _ => Mention::Unsafe,
+    }
+}
+
 fn enclosing_body(node: Node) -> Option<Node> {
     let mut current = node.parent();
     while let Some(n) = current {
@@ -21,4 +93,18 @@ fn enclosing_body(node: Node) -> Option<Node> {
     None
 }
 
+fn is_literal(node: Node) -> bool {
+    matches!(node.kind(), "string_literal" | "concatenated_string" | "null")
+}
 
+fn text<'a>(node: Node, source: &'a str) -> &'a str {
+    node.utf8_text(source.as_bytes()).unwrap_or("")
+}
+
+fn visit<'a>(node: Node<'a>, f: &mut impl FnMut(Node<'a>)) {
+    f(node);
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        visit(child, f);
+    }
+}
