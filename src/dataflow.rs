@@ -10,6 +10,46 @@ enum Mention {
     Unsafe,
 }
 
+/// Returns true if the variable `var` can only hold string-literal content
+/// within its enclosing function.
+pub fn holds_only_literals(var: Node, source: &str) -> bool {
+    let Some(body) = enclosing_body(var) else {
+        return false;
+    };
+
+    // The variable plus every buffer it points to (`data = dataBuffer;`).
+    let mut tracked = HashSet::from([text(var, source)]);
+    visit(body, &mut |node| {
+        if node.kind() == "assignment_expression" {
+            let left = node.child_by_field_name("left");
+            let right = node.child_by_field_name("right");
+            if let (Some(l), Some(r)) = (left, right) {
+                if r.kind() == "identifier" && tracked.contains(text(l, source)) {
+                    tracked.insert(text(r, source));
+                }
+            }
+        }
+    });
+
+    let mut declared = HashSet::new();
+    let mut safe = true;
+    visit(body, &mut |node| {
+        if node.kind() != "identifier" || !tracked.contains(text(node, source)) {
+            return;
+        }
+        match classify_mention(node, source, &tracked) {
+            Mention::Declaration => {
+                declared.insert(text(node, source));
+            }
+            Mention::Safe => {}
+            Mention::Unsafe => safe = false,
+        }
+    });
+
+    // Every tracked name must be a local; parameters and globals are unknown.
+    safe && tracked.iter().all(|name| declared.contains(name))
+}
+
 
 fn classify_mention(id: Node, source: &str, tracked: &HashSet<&str>) -> Mention {
     // Climb through `*data` and `dataBuffer[100]` to reach the declaration.
