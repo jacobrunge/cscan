@@ -276,20 +276,56 @@ mod tests {
         assert!(findings.is_empty());
     }
 
-    #[test] 
-    fn allows_variable_holding_only_literals() { 
-        let source = r#"void f(char *data) {
-        data = "hello"; printf(data); };"#;
-        let findings = analyze(source,"test.c").unwrap();
-        
+    #[test]
+    fn allows_variable_holding_only_literals() {
+        let source = r#"void f(void) { char *data; data = "hello"; printf(data); }"#;
+        let findings = analyze(source, "test.c").unwrap();
+
         assert!(findings.is_empty());
     }
 
-    #[test] 
+    #[test]
     fn allows_buffer_filled_with_literal() {
-        let source = r#"void f(char *data) { char buf[100] = ""; data = buf; strcpy(data,*fixedstringtest"); printf(data); }"#;
+        let source = r#"void f(void) {
+            char *data;
+            char buf[100] = "";
+            data = buf;
+            strcpy(data, "fixedstringtest");
+            printf(data);
+        }"#;
         let findings = analyze(source, "test.c").unwrap();
 
-        assert!(findings.iter().all(|f| f.cwe != 134));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].cwe, 120);
+    }
+
+    #[test]
+    fn flags_buffer_filled_from_input() {
+        let source = r#"void f(void) {
+            char *data;
+            char buf[100] = "";
+            data = buf;
+            fgets(data, 100, stdin);
+            printf(data);
+        }"#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].cwe, 134);
+    }
+
+    #[test]
+    fn flags_input_written_through_alias() {
+        let source = r#"void f(void) {
+            char *data;
+            char buf[100] = "";
+            data = buf;
+            fgets(buf, 100, stdin);
+            printf(data);
+        }"#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].cwe, 134);
     }
 }
