@@ -275,4 +275,21 @@ mod tests {
 
         assert!(findings.is_empty());
     }
+
+    #[test] 
+    fn allows_variable_holding_only_literals() { 
+        let source = r#"void f(char *data) {
+        data = "hello"; printf(data); };"#;
+        let findings = analyze(source,"test.c").unwrap();
+        
+        assert!(findings.is_empty());
+    }
+
+    #[test] 
+    fn allows_buffer_filled_with_literal() {
+        let source = r#"void f(char *data) { char buf[100] = ""; data = buf; strcpy(data,*fixedstringtest"); printf(data); }"#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert!(findings.iter().all(|f| f.cwe != 134));
+    }
 }
