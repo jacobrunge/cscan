@@ -10,6 +10,17 @@ enum Mention {
     Unsafe,
 }
 
+/// This will be a function already shown to only read the argument at 'index'. if it 
+/// takes '...' and never calls 'va_arg', its variadic args are only forwarded to v*printf as well 
+#[derive(Clone, Copy)]
+struct ReadOnlyCall<'a> {
+    name: &'a str,
+    index: usize,
+    variadic_form: Option<usize>,
+}
+
+
+
 /// Returns true if the variable `var` can only hold string-literal content
 /// within its enclosing function.
 pub fn holds_only_literals(var: Node, source: &str) -> bool {
