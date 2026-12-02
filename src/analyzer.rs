@@ -328,4 +328,78 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].cwe, 134);
     }
+
+    #[test]
+    fn allows_constant_passed_to_static_helper() {
+        let source = r#"
+            static void sink(char *data) { printf(data); }
+            void f(void) { sink("hello"); }
+        "#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn flags_non_static_helper() {
+        let source = r#"
+            void sink(char *data) { printf(data); }
+            void f(void) { sink("hello"); }
+        "#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].cwe, 134);
+    }
+
+    #[test]
+    fn flags_helper_with_one_unsafe_caller() {
+        let source = r#"
+            static void sink(char *data) { printf(data); }
+            void good(void) { sink("hello"); }
+            void bad(void) {
+                char buf[100] = "";
+                fgets(buf, 100, stdin);
+                sink(buf);
+            }
+        "#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].enclosing_function, Some("sink".to_string()));
+    }
+
+    #[test]
+    fn flags_helper_called_through_pointer() {
+        let source = r#"
+            static void sink(char *data) { printf(data); }
+            void f(void) { void (*p)(char *) = sink; p("hello"); }
+        "#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].cwe, 134);
+    }
+
+    #[test]
+    fn allows_constant_through_varargs_helper() {
+        let source = r#"
+            static void sink(char *data, ...) {
+                va_list args;
+                va_start(args, data);
+                vprintf(data, args);
+                va_end(args);
+            }
+            void f(void) {
+                char *data;
+                char buf[100] = "";
+                data = buf;
+                strcpy(data, "fixedstringtest");
+                sink(data, data);
+            }
+        "#;
+        let findings = analyze(source, "test.c").unwrap();
+
+        assert!(findings.iter().all(|f| f.cwe != 134));
+    }
 }

@@ -39,7 +39,8 @@ A single call can produce more than one finding. `sprintf(buf, input)` is report
 4. **Apply rules.**
    - *Dangerous functions:* the name is matched against a table of functions that perform unbounded writes, each mapped to a CWE and severity.
    - *Format strings:* for each function in the `printf` family, cscan knows which argument holds the format string (index 0 for `printf`, 1 for `fprintf`, 2 for `snprintf`). If that argument is not a string literal, the call is flagged. Comments between arguments are skipped so they cannot shift the position.
-   - *Constant tracking:* if the format is a local variable, cscan examines every mention of it (and of any buffer it points to) in the same function. If each one is a declaration, an assignment of a string literal, a `strcpy`/`strcat` of a literal, or another format-string read, the variable can only hold constant text and the call is not flagged. Anything else, such as `fgets(data, ...)` or a function parameter, is treated as untrusted, so this check removes false alarms without hiding real bugs.
+   - *Constant tracking:* if the format is a local variable, cscan examines every mention of it (and of any buffer it points to) in the same function. If each one is a declaration, an assignment of a string literal, a `strcpy`/`strcat` of a literal, or another format-string read, the variable can only hold constant text and the call is not flagged. Anything else, such as `fgets(data, ...)`, is treated as untrusted, so this check removes false alarms without hiding real bugs.
+   - *Following parameters into helpers:* if the format is a parameter of a `static` function, cscan finds every call to that function in the file and checks the argument each caller passes, using the same rules. The parameter counts as constant only if every caller passes constant text. A non-`static` function can be called from other files, and a function whose address is taken can be called through a pointer, so both stay flagged. Variadic helpers that only forward their `...` to a `v*printf` (and never read it with `va_arg`) are handled too.
    - *Unbounded reads:* for the `scanf` family, cscan reads the format string literal and flags any `%s` or `%[` conversion that has no field width.
 5. **Report.** Each finding records its file, line, CWE, severity, and enclosing function. Findings are printed as text, JSON, or SARIF, and the process exits with code `1` if any were found.
 
@@ -50,13 +51,13 @@ cscan was measured against the [NIST Juliet C/C++ 1.3](https://samate.nist.gov/S
 | CWE | Test cases | Detected | False alarms |
 |-----|-----------:|---------:|-------------:|
 | CWE-242 (dangerous function) | 18 | 18 (100%) | 0 (0%) |
-| CWE-134 (format string) | 2,280 | 1,900 (83.3%) | 1,540 (67.5%) |
+| CWE-134 (format string) | 2,280 | 1,900 (83.3%) | 960 (42.1%) |
 
 **Using the benchmark to improve coverage.** Juliet splits CWE-134 into 12 variants by sink function. The first evaluation detected only 380 cases (16.7%): cscan covered `printf` and `fprintf` but not the `v*` family (`vprintf`, `vfprintf`, `vsnprintf`) or the wide-character functions (`wprintf`, `fwprintf`, ...). Adding those variants raised detection to 83.3%. The remaining misses are the `snprintf` cases, which call it through a `SNPRINTF` macro that cscan cannot see without a preprocessor.
 
-**Reducing false alarms with data flow.** Almost all false alarms come from Juliet's `goodG2B` cases, where `printf(data)` is called with `data` set to a constant string. Adding constant tracking within a function removed 360 of them, lowering the false-alarm rate from 83.3% to 67.5% with no loss in detection.
+**Reducing false alarms with data flow.** Almost all false alarms come from Juliet's `goodG2B` cases, where `printf(data)` is called with `data` set to a constant string. Adding constant tracking within a function removed 360 of them, lowering the false-alarm rate from 83.3% to 67.5%. Following constants into `static` helper functions in the same file removed 580 more, lowering it to 42.1%. Detection stayed at 83.3% through both changes.
 
-**Why false alarms remain.** 1,860 of the remaining 1,960 findings in `good` functions are in helper "sink" functions such as `goodG2BSink(char *data) { printf(data); }`, where the constant arrives as a parameter from another function. Every `v*` variant works this way. Suppressing these requires interprocedural analysis, which follows values across function calls.
+**Why false alarms remain.** The 960 remaining findings in `good` functions come from Juliet's data-flow variants that hide where a value came from: values passed between files, global variables, function pointers, return values, and values stored in structs, unions, or pointer-to-pointer variables. Following those would require whole-program analysis and alias tracking. cscan treats them as untrusted, which means a false alarm rather than a missed bug.
 
 To reproduce:
 
@@ -133,13 +134,13 @@ The workflow in `.github/workflows/cscan.yml` runs on every push and pull reques
 cargo test
 ```
 
-Unit tests cover each rule, including the negative cases: names inside comments and strings, literal format strings, comments placed before the format argument, and variables that only ever hold string literals. Example C programs in `tests/fixtures/` (`vulnerable.c`, `safe.c`) are used for end-to-end checks.
+Unit tests cover each rule, including the negative cases: names inside comments and strings, literal format strings, comments placed before the format argument, variables that only ever hold string literals, and constants passed into `static` helper functions (including the cases that must stay flagged: non-`static` helpers, helpers called through a pointer, and helpers with one unsafe caller). Example C programs in `tests/fixtures/` (`vulnerable.c`, `safe.c`) are used for end-to-end checks.
 
 ## Limitations
 
 cscan is a syntactic analyzer, and it has the trade-offs that come with that:
 
-- **Data flow stays within one function.** Constant tracking only looks inside the function that makes the call, so `printf(msg)` is still flagged when `msg` is a parameter, even if every caller passes a constant.
+- **Data flow stays within one file.** Constants are followed into `static` helpers one call level deep, but not across files, through globals, struct fields, or return values. A non-`static` helper is always flagged, even if every caller passes a constant.
 - **No bounds reasoning.** `strcpy` is always flagged, even when the destination is provably large enough.
 - **Indirect calls are missed.** Calls made through macros, function pointers, or wrapper functions are not detected.
 - **No preprocessing.** `#include`s and macros are not expanded, so code hidden behind `#ifdef` is analyzed as written.
@@ -154,4 +155,5 @@ cscan is a syntactic analyzer, and it has the trade-offs that come with that:
 - [ ] More rules: `memcpy` size checks, unchecked `malloc`
 - [x] Measure detection and false-alarm rates against the NIST Juliet C/C++ test suite
 - [x] Intraprocedural constant tracking for format strings
-- [ ] Interprocedural data flow, to follow constants into helper functions (the main remaining source of Juliet false alarms)
+- [x] Interprocedural constant tracking into `static` helpers in the same file
+- [ ] Whole-program data flow across files, globals, and return values (the main remaining source of Juliet false alarms)

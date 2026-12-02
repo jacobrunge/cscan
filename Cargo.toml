@@ -1,6 +1,9 @@
 [package]
 name = "cscan"
 version = "0.1.0"
+description = "Static analyzer for memory-safety and format-string bugs in C"
+license = "MIT"
+repository = "https://github.com/jacobrunge/cscan"
 edition = "2024"
 
 [dependencies]
