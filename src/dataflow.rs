@@ -10,8 +10,9 @@ enum Mention {
     Unsafe,
 }
 
-/// This will be a function already shown to only read the argument at 'index'. if it
-/// takes '...' and never calls 'va_arg', its variadic args are only forwarded to v*printf as well
+/// A function already shown to only read the argument at `index`. If it
+/// takes `...` and never calls `va_arg`, its variadic arguments (from
+/// position `variadic_from`) are only forwarded to a `v*printf` as well.
 #[derive(Clone, Copy)]
 struct ReadOnlyCall<'a> {
     name: &'a str,
@@ -19,8 +20,9 @@ struct ReadOnlyCall<'a> {
     variadic_from: Option<usize>,
 }
 
-/// Returns true if the variable `var` can only hold string-literal content
-/// within its enclosing function.
+/// Returns true if the variable `var` can only hold string-literal content.
+/// Looks inside its function and, for a parameter of a `static` function,
+/// at every caller in the same file.
 pub fn holds_only_literals(var: Node, source: &str) -> bool {
     check_variable(var, source, None, 1)
 }
@@ -69,6 +71,72 @@ fn check_variable(var: Node, source: &str, read_only: Option<ReadOnlyCall>, dept
     // Only the variable itself is undeclared, so it may be a parameter.
     let only_var_undeclared = tracked.iter().all(|n| *n == name || declared.contains(n));
     only_var_undeclared && depth > 0 && callers_pass_literals(var, source, depth - 1)
+}
+
+/// Returns true if `var` is a parameter of a `static` function and every
+/// call to that function in the file passes constant content for it.
+fn callers_pass_literals(var: Node, source: &str, depth: u32) -> bool {
+    let Some(function) = enclosing_definition(var) else {
+        return false;
+    };
+    if !is_static(function, source) {
+        return false;
+    }
+    let Some(declarator) = function_declarator(function) else {
+        return false;
+    };
+    let Some(function_name) = declarator
+        .child_by_field_name("declarator")
+        .map(|n| text(n, source))
+    else {
+        return false;
+    };
+    let Some(index) = parameter_index(declarator, text(var, source), source) else {
+        return false;
+    };
+    let read_only = ReadOnlyCall {
+        name: function_name,
+        index,
+        variadic_from: read_only_variadic_position(function, declarator, source),
+    };
+
+    let mut root = function;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+
+    let mut calls = 0;
+    let mut safe = true;
+    visit(root, &mut |node| {
+        if node.kind() != "identifier" || text(node, source) != function_name {
+            return;
+        }
+        let Some(parent) = node.parent() else {
+            return;
+        };
+        // The definition itself, or a prototype.
+        if parent.kind() == "function_declarator" {
+            return;
+        }
+        // Any use other than a direct call (such as taking its address)
+        // means callers we cannot see.
+        if parent.kind() != "call_expression" {
+            safe = false;
+            return;
+        }
+        calls += 1;
+        let ok = match call_arguments(parent).get(index) {
+            Some(arg) if is_literal(*arg) => true,
+            Some(arg) if arg.kind() == "identifier" => {
+                check_variable(*arg, source, Some(read_only), depth)
+            }
+            _ => false,
+        };
+        if !ok {
+            safe = false;
+        }
+    });
+    calls > 0 && safe
 }
 
 fn classify_mention(
@@ -150,15 +218,91 @@ fn classify_mention(
     }
 }
 
-fn enclosing_body(node: Node) -> Option<Node> {
+fn call_arguments(call: Node) -> Vec<Node> {
+    let Some(arguments) = call.child_by_field_name("arguments") else {
+        return Vec::new();
+    };
+    let mut cursor = arguments.walk();
+    arguments
+        .named_children(&mut cursor)
+        .filter(|n| n.kind() != "comment")
+        .collect()
+}
+
+fn enclosing_definition(node: Node) -> Option<Node> {
     let mut current = node.parent();
     while let Some(n) = current {
         if n.kind() == "function_definition" {
-            return n.child_by_field_name("body");
+            return Some(n);
         }
         current = n.parent();
     }
     None
+}
+
+fn enclosing_body(node: Node) -> Option<Node> {
+    enclosing_definition(node)?.child_by_field_name("body")
+}
+
+fn is_static(function: Node, source: &str) -> bool {
+    let mut cursor = function.walk();
+    let is_static = function
+        .children(&mut cursor)
+        .any(|c| c.kind() == "storage_class_specifier" && text(c, source) == "static");
+    is_static
+}
+
+/// Peels `*name(...)` layers down to the `function_declarator`.
+fn function_declarator(function: Node) -> Option<Node> {
+    let mut declarator = function.child_by_field_name("declarator")?;
+    while declarator.kind() != "function_declarator" {
+        declarator = declarator.child_by_field_name("declarator")?;
+    }
+    Some(declarator)
+}
+
+fn parameter_index(declarator: Node, name: &str, source: &str) -> Option<usize> {
+    let parameters = declarator.child_by_field_name("parameters")?;
+    let mut cursor = parameters.walk();
+    let declarations: Vec<Node> = parameters
+        .named_children(&mut cursor)
+        .filter(|n| n.kind() == "parameter_declaration")
+        .collect();
+    declarations.iter().position(|p| {
+        let mut d = p.child_by_field_name("declarator");
+        while let Some(n) = d {
+            if n.kind() == "identifier" {
+                return text(n, source) == name;
+            }
+            d = n.child_by_field_name("declarator");
+        }
+        false
+    })
+}
+
+/// Position where `...` starts, if the function never reads it with `va_arg`.
+fn read_only_variadic_position(function: Node, declarator: Node, source: &str) -> Option<usize> {
+    let parameters = declarator.child_by_field_name("parameters")?;
+    let mut cursor = parameters.walk();
+    let params: Vec<Node> = parameters.named_children(&mut cursor).collect();
+    if !params.iter().any(|p| p.kind() == "variadic_parameter") {
+        return None;
+    }
+    let mut reads_va_arg = false;
+    visit(function, &mut |node| {
+        if node.kind() == "identifier" && text(node, source) == "va_arg" {
+            reads_va_arg = true;
+        }
+    });
+    if reads_va_arg {
+        return None;
+    }
+    Some(
+        params
+            .iter()
+            .filter(|p| p.kind() == "parameter_declaration")
+            .count(),
+    )
 }
 
 fn is_literal(node: Node) -> bool {
